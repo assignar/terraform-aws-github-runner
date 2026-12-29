@@ -192,12 +192,13 @@ export class ScaleSetReconciler {
             }
             latestStatistics = message.statistics;
             lastMessageId = message.messageId;
+            // Record the events before the requests below. A failed request ends this
+            // session, and a deleted message does not come back.
+            this.observeLifecycle(message);
             await session.deleteMessage(message.messageId, { signal });
             const requestIds = uniqueRequestIds(message);
             if (requestIds.length > 0) await session.acquireJobs(requestIds, { signal });
-            this.observeLifecycle(message);
             await this.reconcile(client, provider, latestStatistics, signal);
-            this.pruneCompletedLifecycle(message);
           }
           madeProgress = true;
           consecutiveFailures = 0;
@@ -529,22 +530,24 @@ export class ScaleSetReconciler {
       this.lifecycle.delete(runnerName);
       return;
     }
+    // Delete first, so that the map order is the order of the latest observation.
+    this.lifecycle.delete(runnerName);
     this.lifecycle.set(runnerName, { runnerId, runnerName, scaleSetId: this.scaleSetId, lifecycle });
     while (this.lifecycle.size > this.lifecycleLimit) {
-      const oldest = this.lifecycle.keys().next().value as string | undefined;
+      const oldest = this.oldestDisposableRunner();
       if (oldest === undefined) break;
       this.lifecycle.delete(oldest);
     }
   }
 
-  private pruneCompletedLifecycle(message: RunnerScaleSetMessage): void {
-    for (const runner of message.jobCompletedMessages) {
-      if (runner.runnerId === undefined || runner.runnerName === undefined) continue;
-      const observation = this.lifecycle.get(runner.runnerName);
-      if (observation?.runnerId === runner.runnerId && observation.lifecycle === 'completed') {
-        this.lifecycle.delete(runner.runnerName);
-      }
+  // A finished instance stays in the provider inventory until it shuts down, so
+  // completed observations stay in the cache until the space is needed. They go
+  // before the observations that protect a busy runner.
+  private oldestDisposableRunner(): string | undefined {
+    for (const { runnerName, lifecycle } of this.lifecycle.values()) {
+      if (lifecycle === 'completed') return runnerName;
     }
+    return this.lifecycle.keys().next().value;
   }
 
   private lifecycleStates(): ScaleSetRunnerState[] {

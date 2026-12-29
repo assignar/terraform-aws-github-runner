@@ -476,6 +476,110 @@ describe('ScaleSetReconciler', () => {
     expect(session.acquireJobs).toHaveBeenCalledTimes(1);
   });
 
+  it('reports a finished runner as completed in every later reconciliation', async () => {
+    const abort = new AbortController();
+    const completedMessage = (messageId: number, runnerId: number): RunnerScaleSetMessage => ({
+      ...message(),
+      messageId,
+      jobAvailableMessages: [],
+      jobStartedMessages: [],
+      jobCompletedMessages: [
+        { runnerId, runnerName: `runner-${runnerId}` } as RunnerScaleSetMessage['jobCompletedMessages'][number],
+      ],
+    });
+    const messages = [completedMessage(1, 5), completedMessage(2, 6), null];
+    const completedRunners: string[][] = [];
+    const reconcile = vi.fn<ScaleSetComputeProvider['reconcile']>(async ({ runnerStates }) => {
+      completedRunners.push(
+        runnerStates.filter(({ lifecycle }) => lifecycle === 'completed').map(({ runnerName }) => runnerName),
+      );
+      if (completedRunners.length === 3) abort.abort();
+      return result();
+    });
+    const session = {
+      session: { statistics: null } as MessageSessionClient['session'],
+      getMessage: vi.fn(async () => messages.shift() ?? null),
+      deleteMessage: vi.fn(),
+      close: vi.fn(),
+    };
+    const { dependencies } = fixture({ session, reconcile });
+
+    await new ScaleSetReconciler(config, serviceConfig, dependencies).run(abort.signal, reporter());
+
+    expect(completedRunners).toEqual([['runner-5'], ['runner-5', 'runner-6'], ['runner-5', 'runner-6']]);
+  });
+
+  it('forgets finished runners before running ones when the lifecycle cache is full', () => {
+    const { dependencies } = fixture({ session: { session: {} as MessageSessionClient['session'] } });
+    const reconciler = new ScaleSetReconciler(config, serviceConfig, dependencies) as unknown as {
+      resolvedScaleSetId: number;
+      rememberLifecycle(id: number, name: string, lifecycle: 'started' | 'completed'): void;
+      lifecycle: Map<string, unknown>;
+    };
+    reconciler.resolvedScaleSetId = 42;
+    reconciler.rememberLifecycle(1, 'runner-running', 'started');
+    for (let index = 2; index <= 1001; index++) reconciler.rememberLifecycle(index, `runner-${index}`, 'completed');
+
+    expect(reconciler.lifecycle.size).toBe(1000);
+    expect(reconciler.lifecycle.has('runner-running')).toBe(true);
+    expect(reconciler.lifecycle.has('runner-2')).toBe(false);
+  });
+
+  it('forgets the runner that finished first when the lifecycle cache is full', () => {
+    const { dependencies } = fixture({ session: { session: {} as MessageSessionClient['session'] } });
+    const reconciler = new ScaleSetReconciler(config, serviceConfig, dependencies) as unknown as {
+      resolvedScaleSetId: number;
+      rememberLifecycle(id: number, name: string, lifecycle: 'started' | 'completed'): void;
+      lifecycle: Map<string, unknown>;
+    };
+    reconciler.resolvedScaleSetId = 42;
+    reconciler.rememberLifecycle(1, 'runner-long-job', 'started');
+    for (let index = 2; index <= 1000; index++) reconciler.rememberLifecycle(index, `runner-${index}`, 'completed');
+    reconciler.rememberLifecycle(1, 'runner-long-job', 'completed');
+    reconciler.rememberLifecycle(1001, 'runner-1001', 'started');
+
+    expect(reconciler.lifecycle.size).toBe(1000);
+    expect(reconciler.lifecycle.has('runner-long-job')).toBe(true);
+    expect(reconciler.lifecycle.has('runner-2')).toBe(false);
+  });
+
+  it.each(['deleteMessage', 'acquireJobs'] as const)(
+    'reports a finished runner as completed after %s fails',
+    async (failingCall) => {
+      const abort = new AbortController();
+      const finished = {
+        ...message(),
+        jobStartedMessages: [],
+        jobCompletedMessages: [
+          { runnerId: 5, runnerName: 'runner-5' } as RunnerScaleSetMessage['jobCompletedMessages'][number],
+        ],
+      };
+      expect(finished.jobAvailableMessages).not.toHaveLength(0);
+      const messages: RunnerScaleSetMessage[] = [finished];
+      const reconcile = vi.fn<ScaleSetComputeProvider['reconcile']>(async () => {
+        abort.abort();
+        return result();
+      });
+      const session = {
+        session: { statistics: null } as MessageSessionClient['session'],
+        getMessage: vi.fn(async () => messages.shift() ?? { ...finished, messageId: 8, jobCompletedMessages: [] }),
+        deleteMessage: vi.fn(),
+        acquireJobs: vi.fn().mockResolvedValue([]),
+        close: vi.fn(),
+      };
+      session[failingCall].mockRejectedValueOnce(new Error('request failed'));
+      const { dependencies } = fixture({ session, reconcile });
+      dependencies.sleep = vi.fn().mockResolvedValue(undefined);
+
+      await new ScaleSetReconciler(config, serviceConfig, dependencies).run(abort.signal, reporter());
+
+      expect(reconcile).toHaveBeenCalledOnce();
+      expect(reconcile.mock.calls[0][0].runnerStates).toEqual([
+        expect.objectContaining({ runnerId: 5, runnerName: 'runner-5', lifecycle: 'completed' }),
+      ]);
+    },
+  );
+
   it('bounds the lifecycle cache per reconciler', () => {
     const { dependencies } = fixture({ session: { session: {}, close: vi.fn() } });
     const reconciler = new ScaleSetReconciler(config, serviceConfig, dependencies) as unknown as {

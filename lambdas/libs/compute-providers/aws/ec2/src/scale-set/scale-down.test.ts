@@ -192,4 +192,71 @@ describe('EC2 scale-set scale down', () => {
     expect(JSON.stringify(result)).not.toContain('must not leak');
     expect(ec2Mock).not.toHaveReceivedCommand(TerminateInstancesCommand);
   });
+
+  describe('when a finished runner is still listed while another runner starts', () => {
+    const finished = ownedInstance(
+      'i-finished',
+      { runnerId: 101, runnerName: 'runner-finished' },
+      { launchTime: new Date('2026-08-24T10:00:00Z') },
+    );
+    const starting = ownedInstance(
+      'i-starting',
+      { runnerId: 102, runnerName: 'runner-starting' },
+      { launchTime: new Date('2026-08-24T10:01:00Z') },
+    );
+    const completed = (runnerId: number, runnerName: string) =>
+      githubState(runnerId, runnerName, { status: 'unknown', busy: undefined, lifecycle: 'completed' });
+
+    it('removes the finished runner and keeps the starting runner', async () => {
+      ec2Mock.on(DescribeInstancesCommand).resolves({ Reservations: [{ Instances: [finished, starting] }] });
+      const removeRunner = vi.fn().mockResolvedValue({ status: 'removed' });
+
+      const result = await createTestProvider().reconcile(
+        createRequest({ desiredRunners: 1, runnerStates: [completed(101, 'runner-finished')], removeRunner }),
+      );
+
+      expect(result).toMatchObject({ status: 'converged', currentRunners: 1, actions: { terminated: 1 } });
+      expect(ec2Mock).toHaveReceivedCommandWith(TerminateInstancesCommand, { InstanceIds: ['i-finished'] });
+      expect(ec2Mock).not.toHaveReceivedCommandWith(TerminateInstancesCommand, { InstanceIds: ['i-starting'] });
+    });
+
+    it.each([
+      ['GitHub no longer lists it', () => Promise.resolve({ status: 'retained_unknown' as const }), 'retained'],
+      ['its removal fails', () => Promise.reject(new Error('unavailable')), 'error'],
+    ])('keeps the starting runner when the finished runner stays because %s', async (_reason, removal, status) => {
+      ec2Mock.on(DescribeInstancesCommand).resolves({ Reservations: [{ Instances: [finished, starting] }] });
+      const removeRunner = vi.fn().mockImplementation(removal);
+
+      const result = await createTestProvider().reconcile(
+        createRequest({ desiredRunners: 1, runnerStates: [completed(101, 'runner-finished')], removeRunner }),
+      );
+
+      expect(result).toMatchObject({ status, currentRunners: 2, actions: { terminated: 0, retainedUnknown: 1 } });
+      expect(removeRunner).toHaveBeenCalledTimes(1);
+      expect(removeRunner).toHaveBeenCalledWith(expect.objectContaining({ runnerName: 'runner-finished' }));
+      expect(ec2Mock).not.toHaveReceivedCommand(TerminateInstancesCommand);
+    });
+
+    it('terminates only the idle runners that exceed the finished runners', async () => {
+      const idle = ownedInstance(
+        'i-idle',
+        { runnerId: 103, runnerName: 'runner-idle' },
+        { launchTime: new Date('2026-08-24T10:02:00Z') },
+      );
+      ec2Mock.on(DescribeInstancesCommand).resolves({ Reservations: [{ Instances: [finished, starting, idle] }] });
+      const removeRunner = vi
+        .fn()
+        .mockImplementation(({ runnerName }: { runnerName: string }) =>
+          Promise.resolve({ status: runnerName === 'runner-finished' ? 'retained_unknown' : 'removed' }),
+        );
+
+      const result = await createTestProvider().reconcile(
+        createRequest({ desiredRunners: 1, runnerStates: [completed(101, 'runner-finished')], removeRunner }),
+      );
+
+      expect(result).toMatchObject({ currentRunners: 2, actions: { terminated: 1, retainedUnknown: 1 } });
+      expect(ec2Mock).toHaveReceivedCommandTimes(TerminateInstancesCommand, 1);
+      expect(ec2Mock).toHaveReceivedCommandWith(TerminateInstancesCommand, { InstanceIds: ['i-idle'] });
+    });
+  });
 });

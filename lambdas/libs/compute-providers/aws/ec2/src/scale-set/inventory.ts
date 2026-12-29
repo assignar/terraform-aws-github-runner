@@ -233,7 +233,11 @@ export function servingCapacity(
 }
 
 export function isSafeScaleDownState(state: ScaleSetRunnerState): boolean {
-  return state.busy === false || (state.lifecycle === 'completed' && state.busy !== true);
+  return state.busy === false || isFinishedState(state);
+}
+
+export function isFinishedState(state: ScaleSetRunnerState): boolean {
+  return state.lifecycle === 'completed' && state.busy !== true;
 }
 
 export function isBusyState(state: ScaleSetRunnerState): boolean {
