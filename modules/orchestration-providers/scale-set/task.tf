@@ -34,7 +34,10 @@ resource "aws_ecs_task_definition" "controller" {
       versionConsistency     = "enabled"
       linuxParameters = {
         initProcessEnabled = true
+        # ECS returns an empty "add" list. The AWS provider replaces the task
+        # definition on every apply when this list is missing here.
         capabilities = {
+          add  = []
           drop = ["ALL"]
         }
       }
