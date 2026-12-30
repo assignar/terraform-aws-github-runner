@@ -232,6 +232,22 @@ export function servingCapacity(
   return serving;
 }
 
+export function finishedRunnerIds(
+  input: CreateEc2ScaleSetProviderInput,
+  runners: readonly OwnedEc2Runner[],
+  request: ScaleSetReconcileRequest,
+): Set<string> {
+  const runnerStateIndex = indexRunnerStates(request.runnerStates, input.scaleSetId);
+  return new Set(
+    runners
+      .filter((runner) => {
+        const githubState = matchingRunnerState(runner, runnerStateIndex, input.scaleSetId);
+        return githubState !== undefined && isFinishedState(githubState);
+      })
+      .map(({ instanceId }) => instanceId),
+  );
+}
+
 export function isSafeScaleDownState(state: ScaleSetRunnerState): boolean {
   return state.busy === false || isFinishedState(state);
 }

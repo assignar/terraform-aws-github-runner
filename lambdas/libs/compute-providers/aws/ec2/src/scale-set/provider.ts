@@ -9,7 +9,7 @@ import {
   type CreateEc2ScaleSetProviderInput,
   type Ec2ScaleSetProviderConfig,
 } from './configuration';
-import { listOwnedRunners, servingCapacity, type OwnedEc2Runner } from './inventory';
+import { finishedRunnerIds, listOwnedRunners, servingCapacity, type OwnedEc2Runner } from './inventory';
 import {
   emptyState,
   finish,
@@ -98,12 +98,17 @@ export function createEc2ScaleSetProvider(
 
       const state = emptyState(ownedRunners.length);
       const servingRunners = servingCapacity(normalizedInput, ownedRunners, request, state, now());
+      // A finished runner cannot take a queued job, and its instance shuts down
+      // by itself. It does not cover a needed runner or use a replacement slot.
+      const finishedIds = finishedRunnerIds(normalizedInput, ownedRunners, request);
+      const availableRunnerCount = servingRunners.filter(({ instanceId }) => !finishedIds.has(instanceId)).length;
 
-      if (servingRunners.length < request.desiredRunners) {
-        const capacityDeficit = request.desiredRunners - servingRunners.length;
+      if (availableRunnerCount < request.desiredRunners) {
+        const capacityDeficit = request.desiredRunners - availableRunnerCount;
+        const unfinishedRunnerCount = ownedRunners.length - finishedIds.size;
         const availableReplacementSlots = Math.max(
           0,
-          request.desiredRunners + RETAINED_CAPACITY_REPLACEMENT_SURGE - ownedRunners.length,
+          request.desiredRunners + RETAINED_CAPACITY_REPLACEMENT_SURGE - unfinishedRunnerCount,
         );
         const launchCount = Math.min(capacityDeficit, availableReplacementSlots);
         if (launchCount > 0) {
