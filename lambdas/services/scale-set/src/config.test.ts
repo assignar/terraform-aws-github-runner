@@ -128,6 +128,16 @@ describe('parseScaleSetControllerManifest', () => {
     ).toMatchObject({ runnerGroupName: 'self-hosted-linux' });
   });
 
+  it('accepts an optional parameter name for the minimum of idle runners', () => {
+    expect(parseScaleSetReconcilerConfig(runnerConfig(), 0, 'group')).not.toHaveProperty('minRunnersParameterName');
+    expect(
+      parseScaleSetReconcilerConfig(runnerConfig({ minRunnersParameterName: '/warm-runners/linux' }), 0, 'group'),
+    ).toMatchObject({ minRunnersParameterName: '/warm-runners/linux' });
+    expect(() =>
+      parseScaleSetReconcilerConfig(runnerConfig({ minRunnersParameterName: 'not a path' }), 0, 'group'),
+    ).toThrow('minRunnersParameterName');
+  });
+
   it('accepts an optional compute-provider role ARN', () => {
     expect(
       parseScaleSetReconcilerConfig(

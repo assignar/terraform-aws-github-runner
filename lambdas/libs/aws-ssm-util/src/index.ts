@@ -66,6 +66,7 @@ export async function getParameter(parameter_name: string): Promise<string> {
  *
  * @param parameter_names - An array of parameter names to retrieve from SSM Parameter Store.
  *   If the array is empty, an empty {@link Map} is returned without calling the AWS API.
+ * @param signal - An optional signal that stops the request and its retries.
  *
  * @returns A {@link Map} where each key is a parameter name and each value is the
  *   corresponding decrypted string value for that parameter. Only parameters that
@@ -75,7 +76,7 @@ export async function getParameter(parameter_name: string): Promise<string> {
  *   such as network errors, AWS service errors (e.g., access denied, throttling),
  *   or configuration issues (e.g., missing region or credentials).
  */
-export async function getParameters(parameter_names: string[]): Promise<Map<string, string>> {
+export async function getParameters(parameter_names: string[], signal?: AbortSignal): Promise<Map<string, string>> {
   if (parameter_names.length === 0) {
     return new Map();
   }
@@ -91,6 +92,7 @@ export async function getParameters(parameter_names: string[]): Promise<Map<stri
         Names: chunk,
         WithDecryption: true,
       }),
+      { abortSignal: signal },
     );
 
     for (const param of response.Parameters ?? []) {

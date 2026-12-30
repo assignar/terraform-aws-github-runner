@@ -754,6 +754,9 @@ run "scale_set_only_lane_omits_webhook_queues" {
           webhook = null
           scale_set = {
             name = "scale-only"
+            runner = {
+              min_runners_parameter_name = "/scale-set-only/min-runners/scale"
+            }
           }
         }
         compute_provider = {
@@ -783,6 +786,11 @@ run "scale_set_only_lane_omits_webhook_queues" {
       && length(module.orchestration_scale_set) == 1
     )
     error_message = "A scale-set-only lane must not create or access webhook SQS resources."
+  }
+
+  assert {
+    condition     = local.scale_set_runner_configs["scale"].scale_set.runner.min_runners_parameter_name == "/scale-set-only/min-runners/scale"
+    error_message = "The min_runners parameter name of a lane must reach the scale-set module."
   }
 }
 

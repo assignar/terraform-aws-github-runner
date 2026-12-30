@@ -1,5 +1,9 @@
-import { createControllerManifestLoader, type ParametersByPathClient } from './parameter-store';
+import { getParameters } from '@aws-github-runner/aws-ssm-util';
+
+import { createControllerManifestLoader, defaultParameterStore, type ParametersByPathClient } from './parameter-store';
 import type { ScaleSetServiceConfig } from './config';
+
+vi.mock('@aws-github-runner/aws-ssm-util', () => ({ getParameters: vi.fn() }));
 
 function leaf(name: string, id: number): string {
   return JSON.stringify({
@@ -32,6 +36,16 @@ const config: ScaleSetServiceConfig = {
   reconnectInitialBackoffMs: 100,
   reconnectMaxBackoffMs: 1000,
 };
+
+describe('defaultParameterStore', () => {
+  it('reads the parameters with the signal of the caller', async () => {
+    const values = new Map([['/a', 'value']]);
+    vi.mocked(getParameters).mockResolvedValue(values);
+    const { signal } = new AbortController();
+    await expect(defaultParameterStore.get(['/a'], signal)).resolves.toBe(values);
+    expect(getParameters).toHaveBeenCalledWith(['/a'], signal);
+  });
+});
 
 describe('createControllerManifestLoader', () => {
   it('paginates direct children, sorts them, and returns a versioned group', async () => {

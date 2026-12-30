@@ -29,6 +29,7 @@ export interface ScaleSetReconcilerConfig {
     configuration: Readonly<Record<string, JsonValue>>;
   };
   minRunners: number;
+  minRunnersParameterName?: string;
   maxRunners: number;
   bootTimeoutMinutes: number;
   sessionOwner: string;
@@ -384,6 +385,7 @@ export function parseScaleSetReconcilerConfig(
       'githubApp',
       'computeProvider',
       'minRunners',
+      'minRunnersParameterName',
       'maxRunners',
       'bootTimeoutMinutes',
       'sessionOwner',
@@ -426,6 +428,13 @@ export function parseScaleSetReconcilerConfig(
           requiredString(record, 'runnerGroupIdParameterName', path),
           `${path}.runnerGroupIdParameterName`,
         );
+  const minRunnersParameterName =
+    record.minRunnersParameterName === undefined
+      ? undefined
+      : validateSsmParameterName(
+          requiredString(record, 'minRunnersParameterName', path),
+          `${path}.minRunnersParameterName`,
+        );
   if (record.scaleSetName !== undefined && record.expectedScaleSetName !== undefined) {
     throw new ScaleSetConfigurationError(`${path} must configure only one of scaleSetName or expectedScaleSetName`);
   }
@@ -455,6 +464,7 @@ export function parseScaleSetReconcilerConfig(
     githubApp: parseGitHubApp(record.githubApp, `${path}.githubApp`),
     computeProvider: parseComputeProvider(record.computeProvider, `${path}.computeProvider`),
     minRunners,
+    ...(minRunnersParameterName === undefined ? {} : { minRunnersParameterName }),
     maxRunners,
     bootTimeoutMinutes,
     sessionOwner,

@@ -101,6 +101,7 @@ async function main(): Promise<void> {
     },
     sleep: abortableSleep,
     random: Math.random,
+    now: Date.now,
     closeSignal: AbortSignal.timeout,
   };
   const controller = new ScaleSetController(manifest, serviceConfig, dependencies, logger);

@@ -66,6 +66,17 @@ data "aws_iam_policy_document" "task" {
     resources = [for parameter in local.group_github_parameters[each.key] : parameter.arn]
   }
 
+  dynamic "statement" {
+    for_each = length(local.group_min_runners_parameter_arns[each.key]) == 0 ? [] : [local.group_min_runners_parameter_arns[each.key]]
+
+    content {
+      sid       = "ReadMinRunnersParameters"
+      effect    = "Allow"
+      actions   = ["ssm:GetParameters"]
+      resources = statement.value
+    }
+  }
+
   statement {
     sid       = "AssumeComputeProviderRoles"
     effect    = "Allow"

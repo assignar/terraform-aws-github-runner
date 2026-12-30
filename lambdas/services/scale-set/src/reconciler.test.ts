@@ -129,6 +129,7 @@ function fixture(options: {
         await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
     }),
     random: () => 0,
+    now: Date.now,
     closeSignal: () => new AbortController().signal,
     parameterStore: { get: vi.fn().mockResolvedValue(new Map()) },
     createComputeProviderCredentials: vi.fn(),
@@ -579,6 +580,55 @@ describe('ScaleSetReconciler', () => {
       ]);
     },
   );
+
+  it('uses a new minimum of idle runners in the same session', async () => {
+    const abort = new AbortController();
+    const statistics = { ...message().statistics!, totalAssignedJobs: 2, totalBusyRunners: 2 };
+    const session = {
+      session: { statistics } as MessageSessionClient['session'],
+      getMessage: vi.fn().mockResolvedValue(null),
+      close: vi.fn(),
+    };
+    const desired: number[] = [];
+    const reconcile = vi.fn(async ({ desiredRunners }: { desiredRunners: number }) => {
+      desired.push(desiredRunners);
+      if (desired.length === 4) abort.abort();
+      return result({ desiredRunners, currentRunners: desiredRunners });
+    });
+    const { client, dependencies } = fixture({ session, reconcile });
+    let now = Date.parse('2030-01-31T09:00:00Z');
+    dependencies.now = () => (now += 60_000);
+    const stored = (minRunners: number) =>
+      new Map([['/warm/linux', JSON.stringify({ minRunners, expiresAt: '2030-01-31T10:00:00Z' })]]);
+    vi.mocked(dependencies.parameterStore.get)
+      .mockResolvedValueOnce(new Map())
+      .mockResolvedValueOnce(stored(8))
+      .mockRejectedValueOnce(new Error('denied'))
+      .mockResolvedValueOnce(stored(100));
+
+    const status = reporter();
+    await new ScaleSetReconciler(
+      { ...config, minRunners: 6, maxRunners: 20, minRunnersParameterName: '/warm/linux' },
+      serviceConfig,
+      dependencies,
+    ).run(abort.signal, status);
+
+    expect(desired).toEqual([8, 10, 10, 20]);
+    expect(client.createMessageSessionClient).toHaveBeenCalledTimes(1);
+    expect(status.markReconnecting).not.toHaveBeenCalled();
+    expect(status.markFailed).not.toHaveBeenCalled();
+    const inUse = vi
+      .mocked(dependencies.logger.info)
+      .mock.calls.filter(([event]) => event === 'scale_set_compute_provider_reconcile_started')
+      .map(([, attributes]) => attributes);
+    expect(inUse).toEqual(
+      [6, 8, 8, 20].map((minRunners) => expect.objectContaining({ minRunners, groupRunnerConfig: 'linux' })),
+    );
+    expect(dependencies.logger.info).toHaveBeenCalledWith(
+      'scale_set_min_runners_changed',
+      expect.objectContaining({ groupRunnerConfig: 'linux', minRunners: 8, previousMinRunners: 6 }),
+    );
+  });
 
   it('bounds the lifecycle cache per reconciler', () => {
     const { dependencies } = fixture({ session: { session: {}, close: vi.fn() } });

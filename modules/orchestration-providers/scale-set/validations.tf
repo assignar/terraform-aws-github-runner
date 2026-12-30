@@ -139,6 +139,21 @@ resource "terraform_data" "validate_contract" {
     precondition {
       condition = alltrue([
         for runner_config in values(var.runner_configs) : (
+          runner_config.scale_set.runner.min_runners_parameter_name == null ? true : (
+            length(runner_config.scale_set.runner.min_runners_parameter_name) <= 2048 &&
+            can(regex("^/[A-Za-z0-9_./-]+$", runner_config.scale_set.runner.min_runners_parameter_name)) &&
+            !endswith(runner_config.scale_set.runner.min_runners_parameter_name, "/") &&
+            !strcontains(runner_config.scale_set.runner.min_runners_parameter_name, "//") &&
+            !startswith(runner_config.scale_set.runner.min_runners_parameter_name, "${local.config_store_path_prefix}/")
+          )
+        )
+      ])
+      error_message = "min_runners_parameter_name must be a valid absolute SSM parameter name outside the controller configuration path."
+    }
+
+    precondition {
+      condition = alltrue([
+        for runner_config in values(var.runner_configs) : (
           can(regex("^[a-z][a-z0-9_-]{0,63}$", runner_config.compute_provider.type)) &&
           can(keys(jsondecode(runner_config.compute_provider.capabilities.scale_set.configuration_json))) &&
           length(runner_config.compute_provider.capabilities.scale_set.environment_variables) <= 64 &&

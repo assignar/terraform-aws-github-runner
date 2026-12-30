@@ -16,7 +16,7 @@ variable "runner_configs" {
   description = <<-EOT
     Normalized scale-set runner configurations keyed by stable runner-config name.
 
-    Map keys must be known during planning. Credential values are never accepted: `github.app` contains only the exact GitHub App Parameter Store references used by the runtime. `github.enterprise_server` and `github.user_agent` carry the global GitHub settings needed to render each reconciler configuration. `scale_set.runner.group_name` selects the GitHub runner group. `runner_registration_level` selects organization or repository registration, and `runner_owner` supplies the corresponding organization or owner/repository path. Enterprise-level registration is not supported by this module. `compute_provider` carries the provider-neutral scale-set capability contract for this runner configuration. Parameter and optional KMS ARNs, scale-set names, and other inner values may remain unknown until apply.
+    Map keys must be known during planning. Credential values are never accepted: `github.app` contains only the exact GitHub App Parameter Store references used by the runtime. `github.enterprise_server` and `github.user_agent` carry the global GitHub settings needed to render each reconciler configuration. `scale_set.runner.group_name` selects the GitHub runner group. `scale_set.runner.min_runners_parameter_name` optionally names a Parameter Store parameter that the controller reads while it runs and that replaces `min_runners` until the expiry time in its value. This module only grants read access to that parameter; it does not create it. `runner_registration_level` selects organization or repository registration, and `runner_owner` supplies the corresponding organization or owner/repository path. Enterprise-level registration is not supported by this module. `compute_provider` carries the provider-neutral scale-set capability contract for this runner configuration. Parameter and optional KMS ARNs, scale-set names, and other inner values may remain unknown until apply.
   EOT
   type = map(object({
     github = object({
@@ -48,11 +48,12 @@ variable "runner_configs" {
     scale_set = object({
       name = string
       runner = optional(object({
-        labels               = optional(list(string), [])
-        group_name           = optional(string, "Default")
-        min_runners          = optional(number, 0)
-        max_runners          = optional(number, 10)
-        boot_time_in_minutes = optional(number, 10)
+        labels                     = optional(list(string), [])
+        group_name                 = optional(string, "Default")
+        min_runners                = optional(number, 0)
+        min_runners_parameter_name = optional(string, null)
+        max_runners                = optional(number, 10)
+        boot_time_in_minutes       = optional(number, 10)
       }), {})
     })
     compute_provider = object({

@@ -95,6 +95,8 @@ locals {
             configuration = jsondecode(var.runner_configs[runner_name].compute_provider.capabilities.scale_set.configuration_json)
           }
           userAgent = var.runner_configs[runner_name].github.user_agent
+          }, var.runner_configs[runner_name].scale_set.runner.min_runners_parameter_name == null ? {} : {
+          minRunnersParameterName = var.runner_configs[runner_name].scale_set.runner.min_runners_parameter_name
         })
       }
     }
@@ -234,6 +236,19 @@ locals {
       data.aws_caller_identity.current.account_id,
       config_path,
     )
+  }
+
+  group_min_runners_parameter_arns = {
+    for group_name, runner_names in local.controller_groups : group_name => [
+      for runner_name in runner_names : format(
+        "arn:%s:ssm:%s:%s:parameter%s",
+        data.aws_partition.current.partition,
+        data.aws_region.current.region,
+        data.aws_caller_identity.current.account_id,
+        var.runner_configs[runner_name].scale_set.runner.min_runners_parameter_name,
+      )
+      if var.runner_configs[runner_name].scale_set.runner.min_runners_parameter_name != null
+    ]
   }
 
   fargate_memory_by_cpu = {

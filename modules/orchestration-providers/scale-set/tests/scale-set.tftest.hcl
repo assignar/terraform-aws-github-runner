@@ -74,6 +74,8 @@ variables {
           group_name  = "stable-group"
           min_runners = 1
           max_runners = 10
+
+          min_runners_parameter_name = "/scale-set-test/min-runners/linux-small"
         }
       }
       compute_provider = {
@@ -407,6 +409,64 @@ run "groups_by_compute_provider_and_hardens_each_task" {
     )
     error_message = "Controller IAM must contain only controller permissions, while provider permissions such as AMI SSM reads must be attached to the compute role."
   }
+}
+
+run "delivers_the_min_runners_parameter_to_its_reconciler_and_role" {
+  command = plan
+
+  variables {
+    container = {
+      image = "ghcr.io/example/scale-set-controller@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+
+  assert {
+    condition = {
+      for name, config in local.reconciler_configs : name => config.value.minRunnersParameterName
+      if contains(keys(config.value), "minRunnersParameterName")
+    } == { "ec2/linux-small" = "/scale-set-test/min-runners/linux-small" }
+    error_message = "Only a runner config that names a parameter must have minRunnersParameterName in its reconciler configuration."
+  }
+
+  assert {
+    condition = {
+      for group_name, document in data.aws_iam_policy_document.task : group_name => [
+        for statement in document.statement : {
+          actions   = tolist(statement.actions)
+          resources = tolist(statement.resources)
+        } if statement.sid == "ReadMinRunnersParameters"
+      ]
+      } == {
+      ec2 = [{
+        actions   = tolist(["ssm:GetParameters"])
+        resources = tolist(["arn:aws:ssm:eu-west-1:123456789012:parameter/scale-set-test/min-runners/linux-small"])
+      }]
+      microvm = []
+    }
+    error_message = "Only the task role of the group that names a parameter must read it, and it must read only that parameter."
+  }
+}
+
+run "rejects_min_runners_parameter_below_the_controller_configuration_path" {
+  command = plan
+
+  plan_options {
+    target = [terraform_data.validate_contract]
+  }
+
+  variables {
+    runner_configs = merge(run.base_runner_configs.runner_configs, {
+      linux-small = merge(run.base_runner_configs.runner_configs.linux-small, {
+        scale_set = merge(run.base_runner_configs.runner_configs.linux-small.scale_set, {
+          runner = merge(run.base_runner_configs.runner_configs.linux-small.scale_set.runner, {
+            min_runners_parameter_name = "/scale-set-test/scale-set-controller/ec2/min-runners"
+          })
+        })
+      })
+    })
+  }
+
+  expect_failures = [terraform_data.validate_contract]
 }
 
 run "supports_one_group_per_runner_config" {

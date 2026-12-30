@@ -431,9 +431,10 @@ variable "multi_runner_config" {
       scale_set = optional(object({
         name = string
         runner = optional(object({
-          min_runners          = optional(number, 0)
-          max_runners          = optional(number, 10)
-          boot_time_in_minutes = optional(number, 10)
+          min_runners                = optional(number, 0)
+          min_runners_parameter_name = optional(string, null)
+          max_runners                = optional(number, 10)
+          boot_time_in_minutes       = optional(number, 10)
         }), {})
       }), null)
     }), {})

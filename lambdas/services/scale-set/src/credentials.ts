@@ -12,7 +12,7 @@ import {
 import { ScaleSetConfigurationError, type GitHubAppParameterReferences } from './config';
 
 export interface ParameterStore {
-  get(names: readonly string[]): Promise<ReadonlyMap<string, string>>;
+  get(names: readonly string[], signal?: AbortSignal): Promise<ReadonlyMap<string, string>>;
 }
 
 interface GitHubAppCredentials {

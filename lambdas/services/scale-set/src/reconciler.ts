@@ -22,6 +22,7 @@ import { ScaleSetConfigurationError, type ScaleSetReconcilerConfig, type ScaleSe
 import type { ParameterStore } from './credentials';
 import type { ScaleSetReconcilerStatusReporter } from './health';
 import type { ScaleSetLogger } from './logger';
+import { MinRunnersSource } from './min-runners';
 
 const MAX_JIT_CONFIGURATION_BYTES = 1024 * 1024;
 
@@ -67,6 +68,7 @@ export interface ScaleSetReconcilerDependencies {
   logger: ScaleSetLogger;
   sleep(delayMs: number, signal: AbortSignal): Promise<void>;
   random(): number;
+  now(): number;
   closeSignal(timeoutMs: number): AbortSignal;
   parameterStore: ParameterStore;
   createComputeProviderCredentials(roleArn?: string): ScaleSetComputeProviderCredentialProvider | undefined;
@@ -97,6 +99,7 @@ export class ScaleSetProviderReconciliationError extends Error {
 export class ScaleSetReconciler {
   private readonly lifecycle = new Map<string, LifecycleObservation>();
   private readonly lifecycleLimit: number;
+  private readonly minRunners: MinRunnersSource;
   private resolvedScaleSetId?: number;
   private resolvedRunnerGroupId?: number;
 
@@ -109,6 +112,12 @@ export class ScaleSetReconciler {
     private readonly dependencies: ScaleSetReconcilerDependencies,
   ) {
     this.lifecycleLimit = Math.min(20_000, Math.max(1000, config.maxRunners * 4));
+    this.minRunners = new MinRunnersSource(config, {
+      parameterStore: dependencies.parameterStore,
+      now: dependencies.now,
+      timeoutSignal: dependencies.closeSignal,
+      log: (level, event, attributes) => this.log(level, event, attributes),
+    });
   }
 
   async run(signal: AbortSignal, status: ScaleSetReconcilerStatusReporter): Promise<void> {
@@ -381,13 +390,10 @@ export class ScaleSetReconciler {
     statistics: RunnerScaleSetStatistic,
     signal: AbortSignal,
   ): Promise<void> {
-    const desiredRunners = calculateDesiredRunners(
-      statistics.totalAssignedJobs,
-      this.config.minRunners,
-      this.config.maxRunners,
-    );
+    const minRunners = await this.minRunners.current(signal);
+    const desiredRunners = calculateDesiredRunners(statistics.totalAssignedJobs, minRunners, this.config.maxRunners);
     const callbacks = this.createReconcileCallbacks(client, signal);
-    const result = await this.reconcileProvider(provider, {
+    const result = await this.reconcileProvider(provider, minRunners, {
       desiredRunners,
       busyRunners: statistics.totalBusyRunners,
       bootTimeoutMinutes: this.config.bootTimeoutMinutes,
@@ -491,12 +497,14 @@ export class ScaleSetReconciler {
 
   private async reconcileProvider(
     provider: ScaleSetComputeProvider,
+    minRunners: number,
     request: ScaleSetReconcileRequest,
   ): Promise<ScaleSetReconcileResult> {
     this.log('info', 'scale_set_compute_provider_reconcile_started', {
       computeProviderType: this.config.computeProvider.type,
       desiredRunners: request.desiredRunners,
       busyRunners: request.busyRunners,
+      minRunners,
     });
     try {
       return await provider.reconcile(request);

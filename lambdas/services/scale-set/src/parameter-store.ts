@@ -19,7 +19,7 @@ const MAX_PARAMETER_BYTES = 64 * 1024;
 const MAX_GROUP_BYTES = 4 * 1024 * 1024;
 
 export const defaultParameterStore: ParameterStore = {
-  get: async (names) => await getParameters([...names]),
+  get: async (names, signal) => await getParameters([...names], signal),
 };
 
 export interface ControllerManifestLoader {

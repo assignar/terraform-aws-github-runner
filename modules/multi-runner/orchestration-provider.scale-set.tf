@@ -27,11 +27,12 @@ locals {
       scale_set = {
         name = runner_config.orchestration_provider.scale_set.name
         runner = {
-          labels               = runner_config.runner.labels
-          group_name           = runner_config.runner.group_name
-          min_runners          = runner_config.orchestration_provider.scale_set.runner.min_runners
-          max_runners          = runner_config.orchestration_provider.scale_set.runner.max_runners
-          boot_time_in_minutes = runner_config.orchestration_provider.scale_set.runner.boot_time_in_minutes
+          labels                     = runner_config.runner.labels
+          group_name                 = runner_config.runner.group_name
+          min_runners                = runner_config.orchestration_provider.scale_set.runner.min_runners
+          min_runners_parameter_name = runner_config.orchestration_provider.scale_set.runner.min_runners_parameter_name
+          max_runners                = runner_config.orchestration_provider.scale_set.runner.max_runners
+          boot_time_in_minutes       = runner_config.orchestration_provider.scale_set.runner.boot_time_in_minutes
         }
       }
       compute_provider = module.runner_configs[runner_name].compute_provider_contract

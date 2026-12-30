@@ -285,6 +285,15 @@ describe('Test getParameters (batch)', () => {
     expect(result).toEqual(new Map([['/app/good', 'value']]));
   });
 
+  it('sends the signal of the caller with the request', async () => {
+    mockSSMClient.on(GetParametersCommand).resolves({ Parameters: [] });
+    const { signal } = new AbortController();
+
+    await getParameters(['/app/param1'], signal);
+
+    expect(mockSSMClient.commandCalls(GetParametersCommand)[0].args[1]).toEqual({ abortSignal: signal });
+  });
+
   it('propagates errors from SSM API', async () => {
     mockSSMClient.on(GetParametersCommand).rejects(new Error('AccessDenied'));
 

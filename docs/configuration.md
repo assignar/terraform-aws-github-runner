@@ -371,7 +371,9 @@ non-empty value; use an immutable digest.
 
 The scale-set lane itself defaults to `runner.group_name = "Default"`,
 `runner.min_runners = 0`, `runner.max_runners = 10`, and
-`runner.boot_time_in_minutes = 10`. Configure the GitHub scope, scale-set
+`runner.boot_time_in_minutes = 10`. The optional
+`runner.min_runners_parameter_name` names a Parameter Store parameter that can
+replace `min_runners` while the controller runs. Configure the GitHub scope, scale-set
 name, runner owner, and GitHub App SSM references in the lane; credential values
 are not placed in the controller manifest.
 
