@@ -72,6 +72,7 @@ export function createEc2ScaleSetProvider(
   const clients = createClients(normalizedInput.configuration, dependencies, normalizedInput.credentials);
   const runnerClient = createEc2RunnerClient(clients.ec2Client);
   const now = dependencies.now ?? Date.now;
+  const taggedInstanceIds = new Set<string>();
 
   return {
     async reconcile(request): Promise<ScaleSetReconcileResult> {
@@ -99,7 +100,11 @@ export function createEc2ScaleSetProvider(
 
       const state = emptyState(ownedRunners.length);
       const reconcileTime = now();
-      // Do this first: an instance that can never take a job must not use a
+      const ownedInstanceIds = new Set(ownedRunners.map(({ instanceId }) => instanceId));
+      for (const instanceId of taggedInstanceIds) {
+        if (!ownedInstanceIds.has(instanceId)) taggedInstanceIds.delete(instanceId);
+      }
+      // Do this before the count: an instance that can never take a job must not use a
       // replacement slot.
       ownedRunners = await terminateUnregisteredRunners(
         normalizedInput,
@@ -107,6 +112,7 @@ export function createEc2ScaleSetProvider(
         request,
         state,
         runnerOperations,
+        taggedInstanceIds,
         reconcileTime,
       );
       const servingRunners = servingCapacity(normalizedInput, ownedRunners, request, state, reconcileTime);
@@ -124,7 +130,15 @@ export function createEc2ScaleSetProvider(
         );
         const launchCount = Math.min(capacityDeficit, availableReplacementSlots);
         if (launchCount > 0) {
-          await scaleUp(normalizedInput, launchCount, request, state, runnerOperations, clients.ssmClient);
+          await scaleUp(
+            normalizedInput,
+            launchCount,
+            request,
+            state,
+            runnerOperations,
+            clients.ssmClient,
+            taggedInstanceIds,
+          );
         }
       } else if (servingRunners.length > request.desiredRunners) {
         await scaleDown(

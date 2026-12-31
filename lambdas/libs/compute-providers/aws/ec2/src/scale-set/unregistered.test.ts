@@ -1,5 +1,6 @@
 import {
   CreateFleetCommand,
+  CreateTagsCommand,
   DescribeInstancesCommand,
   type Instance,
   TerminateInstancesCommand,
@@ -165,6 +166,37 @@ describe('EC2 scale-set instances without a registration', () => {
 
     expect(result).toMatchObject({ status: 'retained', currentRunners: 2, actions: { launched: 0, terminated: 0 } });
     expect(ec2Mock).not.toHaveReceivedCommand(CreateFleetCommand);
+  });
+
+  it('keeps a runner that it registered after the limit when the next inventory has no tags yet', async () => {
+    const generateJitConfiguration = vi.fn(({ runnerName }: { runnerName: string }) =>
+      Promise.resolve({ ...jitResult(), runnerName }),
+    );
+    ec2Mock.on(DescribeInstancesCommand).resolves({});
+    ec2Mock.on(CreateFleetCommand).resolves({ Instances: [{ InstanceIds: ['i-late'] }] });
+    const provider = createTestProvider({ now: minutesAfterLaunch(11) });
+    await provider.reconcile(createRequest({ generateJitConfiguration }));
+
+    listInstances(unregistered('i-late'), unregistered('i-stuck'));
+    for (let check = 0; check < 2; check++) await provider.reconcile(createRequest({ generateJitConfiguration }));
+
+    expect(ec2Mock).not.toHaveReceivedCommandWith(TerminateInstancesCommand, { InstanceIds: ['i-late'] });
+    expect(ec2Mock).toHaveReceivedCommandWith(TerminateInstancesCommand, { InstanceIds: ['i-stuck'] });
+  });
+
+  it('terminates its own instance later when the tags and the first termination failed', async () => {
+    ec2Mock.on(DescribeInstancesCommand).resolves({});
+    ec2Mock.on(CreateFleetCommand).resolves({ Instances: [{ InstanceIds: ['i-untagged'] }] });
+    ec2Mock.on(CreateTagsCommand).rejects(new Error('tagging failed'));
+    ec2Mock.on(TerminateInstancesCommand).rejectsOnce(new Error('termination failed')).resolves({});
+    const generateJitConfiguration = vi.fn().mockResolvedValue(jitResult('i-untagged'));
+    const provider = createTestProvider({ now: minutesAfterLaunch(10) });
+    await provider.reconcile(createRequest({ generateJitConfiguration }));
+
+    listInstances(unregistered('i-untagged'));
+    const result = await provider.reconcile(createRequest({ desiredRunners: 0 }));
+
+    expect(result).toMatchObject({ status: 'converged', currentRunners: 0, actions: { terminated: 1 } });
   });
 
   it('stops when the controller shuts down during a termination', async () => {

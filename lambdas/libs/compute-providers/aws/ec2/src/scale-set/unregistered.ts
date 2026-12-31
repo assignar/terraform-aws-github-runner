@@ -11,9 +11,10 @@ const logger = createChildLogger('ec2-scale-set');
 
 // The controller writes the runner name, the GitHub runner ID and the state in one
 // request, and it publishes the registration only after that. So an instance with none
-// of the three has no registration. Any one of them means that the registration may be
-// in use.
-function hasNoRegistration(runner: OwnedEc2Runner): boolean {
+// of the three has no published registration. GitHub can still list an offline runner
+// for it, if the controller stopped before it wrote the tags. Any one of the three means
+// that the registration may be in use.
+function hasNoPublishedRegistration(runner: OwnedEc2Runner): boolean {
   return (
     runner.githubRunnerId === undefined &&
     runner.runnerName === undefined &&
@@ -28,9 +29,12 @@ function isPastBootTimeout(runner: OwnedEc2Runner, bootTimeoutMinutes: number, n
 }
 
 /**
- * Terminates the instances that have no registration after the boot time limit, and
- * returns the other instances. A controller that stops between the launch and the
- * registration leaves such instances. They can never take a job.
+ * Terminates the instances that have no published registration after the boot time
+ * limit, and returns the other instances. A controller that stops between the launch and
+ * the registration leaves such instances. They can never take a job.
+ *
+ * `taggedInstanceIds` holds the instances that this controller tagged. The EC2 inventory
+ * can show an instance without its new tags for a short time, so these instances stay.
  *
  * A failed termination is not an error of the reconcile, because the lane can still
  * serve jobs. The next reconcile tries again.
@@ -41,12 +45,17 @@ export async function terminateUnregisteredRunners(
   request: ScaleSetReconcileRequest,
   state: MutableReconcileState,
   runnerOperations: Ec2RunnerResourceOperations,
+  taggedInstanceIds: ReadonlySet<string>,
   now: number,
 ): Promise<OwnedEc2Runner[]> {
   const remaining: OwnedEc2Runner[] = [];
 
   for (const runner of runners) {
-    if (!hasNoRegistration(runner) || !isPastBootTimeout(runner, request.bootTimeoutMinutes, now)) {
+    if (
+      !hasNoPublishedRegistration(runner) ||
+      !isPastBootTimeout(runner, request.bootTimeoutMinutes, now) ||
+      taggedInstanceIds.has(runner.instanceId)
+    ) {
       remaining.push(runner);
       continue;
     }

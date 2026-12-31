@@ -179,6 +179,7 @@ async function configureLaunchedRunner(
   state: MutableReconcileState,
   runners: Ec2RunnerResourceOperations,
   ssmClient: SSMClient,
+  taggedInstanceIds: Set<string>,
 ): Promise<void> {
   const runnerName = `${input.configuration.runnerNamePrefix}${instanceId}`;
   if (runnerName.length > GITHUB_RUNNER_NAME_MAX_LENGTH) {
@@ -215,6 +216,7 @@ async function configureLaunchedRunner(
       { Key: EC2_GITHUB_RUNNER_ID_TAG, Value: String(jit.runnerId) },
       { Key: EC2_SCALE_SET_STATE_TAG, Value: 'publishing' },
     ]);
+    taggedInstanceIds.add(instanceId);
   } catch (error) {
     throwIfAborted(request.signal, error);
     state.errors.push(safeError('launch', error, { runnerName, resourceId: instanceId }));
@@ -273,6 +275,7 @@ export async function scaleUp(
   state: MutableReconcileState,
   runners: Ec2RunnerResourceOperations,
   ssmClient: SSMClient,
+  taggedInstanceIds: Set<string>,
 ): Promise<void> {
   const runnerIdentity = runnerIdentityFromGitHubScope(input.githubScope);
   let createResult;
@@ -305,6 +308,6 @@ export async function scaleUp(
 
   for (const instanceId of createResult.instances) {
     request.signal.throwIfAborted();
-    await configureLaunchedRunner(input, instanceId, request, state, runners, ssmClient);
+    await configureLaunchedRunner(input, instanceId, request, state, runners, ssmClient, taggedInstanceIds);
   }
 }
