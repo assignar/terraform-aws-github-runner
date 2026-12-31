@@ -21,6 +21,7 @@ import {
 } from './reconcile';
 import { scaleDown } from './scale-down';
 import { scaleUp } from './scale-up';
+import { terminateUnregisteredRunners } from './unregistered';
 
 export type { CreateEc2ScaleSetProviderInput, Ec2ScaleSetProviderConfig } from './configuration';
 export { parseEc2ScaleSetProviderConfig } from './configuration';
@@ -97,7 +98,18 @@ export function createEc2ScaleSetProvider(
       }
 
       const state = emptyState(ownedRunners.length);
-      const servingRunners = servingCapacity(normalizedInput, ownedRunners, request, state, now());
+      const reconcileTime = now();
+      // Do this first: an instance that can never take a job must not use a
+      // replacement slot.
+      ownedRunners = await terminateUnregisteredRunners(
+        normalizedInput,
+        ownedRunners,
+        request,
+        state,
+        runnerOperations,
+        reconcileTime,
+      );
+      const servingRunners = servingCapacity(normalizedInput, ownedRunners, request, state, reconcileTime);
       // A finished runner cannot take a queued job, and its instance shuts down
       // by itself. It does not cover a needed runner or use a replacement slot.
       const finishedIds = finishedRunnerIds(normalizedInput, ownedRunners, request);

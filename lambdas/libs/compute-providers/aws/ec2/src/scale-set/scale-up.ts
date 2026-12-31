@@ -37,7 +37,7 @@ interface AwsErrorLike extends Error {
   };
 }
 
-function errorDetails(error: unknown): Record<string, unknown> {
+export function errorDetails(error: unknown): Record<string, unknown> {
   if (!(error instanceof Error)) return { errorMessage: String(error) };
   const awsError = error as AwsErrorLike;
   return {
